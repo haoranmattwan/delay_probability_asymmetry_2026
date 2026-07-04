@@ -32,36 +32,20 @@ knitr:
 
 This document reproduces the quantitative results reported in:
 
-> Myerson, J., Green, L., Vanderveldt, A., & Wan, H. (in press). *Delay–probability
-> asymmetry in discounting: An anomaly in multiattribute choice.*
+> Myerson, J., Green, L., Vanderveldt, A., & Wan, H. (in press). *Delay–probability asymmetry in discounting: An anomaly in multiattribute choice.*
 
-Two experiments compared discounting of a \$96 reward on **two-attribute** tasks
-(amount + either delay *or* probability) with discounting on a **three-attribute**
-task (amount + delay + probability). The delays and probabilities were chosen so
-that, tested separately, delay and probability discounting were approximately
-equivalent. The central question is whether the **delay–probability asymmetry**
-seen on three-attribute tasks reflects *shallower delay* discounting, *steeper
-probability* discounting, or both — and whether three prominent models of
-three-attribute choice can predict it.
+Two experiments compared discounting of a \$96 reward on **two-attribute** tasks (amount + either delay *or* probability) with discounting on a **three-attribute** task (amount + delay + probability). The delays and probabilities were chosen so that, tested separately, delay and probability discounting were approximately equivalent. The central question is whether the **delay–probability asymmetry** seen on three-attribute tasks reflects *shallower delay* discounting, *steeper probability* discounting, or both — and whether three prominent models of three-attribute choice can predict it.
 
-The script is organized so that a single set of helper functions is applied to
-both experiments, mirroring the structure of the manuscript:
+The script is organized so that a single set of helper functions is applied to both experiments, mirroring the structure of the manuscript:
 
-1. **Baseline & interleaving** — degree of discounting on two- vs. three-attribute
-   tasks (multilevel beta regression).
+1. **Baseline & interleaving** — degree of discounting on two- vs. three-attribute tasks (multilevel beta regression).
 2. **Individual-level asymmetry** — the change in each participant's asymmetry.
-3. **Descriptive model fits** — Vanderveldt et al. (2015), Białaszek et al. (2020),
-   and Killeen (2023a) fit to the three-attribute data (Tables C2/D2, Tables 2/4).
-4. **Prediction test** — component models fit to the two-attribute tasks are used
-   to *predict* three-attribute AuCs; observed vs. predicted are contrasted with a
-   delta-method test (Table 3), locating the source of the asymmetry.
+3. **Descriptive model fits** — Vanderveldt et al. (2015), Białaszek et al. (2020), and Killeen (2023a) fit to the three-attribute data (Tables C2/D2, Tables 2/4).
+4. **Prediction test** — component models fit to the two-attribute tasks are used to *predict* three-attribute AuCs; observed vs. predicted are contrasted with a delta-method test (Table 3), locating the source of the asymmetry.
 
 ### Data
 
-The de-identified data are archived on the Open Science Framework:
-**<https://osf.io/6cetp/>**. Download the data file and place it at
-`data/Data_Asymmetry.csv` before rendering (see `README.md`). The expected schema
-(one row per participant × condition) is:
+The de-identified data are archived on the Open Science Framework: **<https://osf.io/6cetp/>**. Download the data file and place it at `data/Data_Asymmetry.csv` before rendering (see `README.md`). The expected schema (one row per participant × condition) is:
 
 | Column           | Description                                              |
 |------------------|----------------------------------------------------------|
@@ -113,8 +97,7 @@ disc_palette <- c("black", "#7c2ba9", "#2878b5", "#26a38f", "#7bd150", "#e38200"
 
 ### Helper functions
 
-All reusable logic lives here so that the two experiments are analyzed by the
-*same* code rather than duplicated.
+All reusable logic lives here so that the two experiments are analyzed by the *same* code rather than duplicated.
 
 ```{r}
 #| label: helpers-auc
@@ -476,9 +459,7 @@ Two-attribute tasks were administered **before** the three-attribute task.
 
 ## Degree of discounting: two- vs. three-attribute tasks
 
-The left panel shows discounting on the standard two-attribute tasks (presented
-separately); the right panel shows the *same* delay-only and probability-only
-conditions when interleaved among fully three-attribute conditions.
+The left panel shows discounting on the standard two-attribute tasks (presented separately); the right panel shows the *same* delay-only and probability-only conditions when interleaved among fully three-attribute conditions.
 
 ```{r}
 #| label: fig1
@@ -486,36 +467,16 @@ conditions when interleaved among fully three-attribute conditions.
 fig_discounting(E1$grp)
 ```
 
-Multilevel beta regression on the individual AuCs. On the **two-attribute** tasks
-delay and probability discounting do not differ (equivalence, by design); on the
-**three-attribute** task probability discounting is steeper; and delay discounting
-is markedly shallower when interleaved, whereas probability discounting changes
-little.
+Multilevel beta regression on the individual AuCs. On the **two-attribute** tasks delay and probability discounting do not differ (equivalence, by design); on the **three-attribute** task probability discounting is steeper; and delay discounting is markedly shallower when interleaved, whereas probability discounting changes little.
 
 ```{r}
 #| label: beta1
 beta_summary(E1$auc)
 ```
 
-::: {.callout-note collapse="true"}
-## A note on the beta-regression statistics
-
-These multilevel beta-regression contrasts reproduce the **direction and
-significance of every comparison** reported in the manuscript (e.g., delay and
-probability discounting equivalent on the two-attribute task; probability steeper
-on the three-attribute task; delay discounting markedly shallower when
-interleaved). Exact *z* magnitudes can differ slightly from the published values
-because Wald standard errors depend on the `glmmTMB` version and optimizer. The
-**model-based results** — the parameter tables, model correlations, and the
-observed-versus-predicted AuC comparisons that carry the paper's central argument
-— reproduce the published values exactly.
-:::
-
 ## Individual-level asymmetry
 
-Nearly all participants show a *larger* delay–probability asymmetry on the
-three-attribute task (points above the identity line), regardless of their
-two-attribute asymmetry.
+Nearly all participants show a *larger* delay–probability asymmetry on the three-attribute task (points above the identity line), regardless of their two-attribute asymmetry.
 
 ```{r}
 #| label: fig2
@@ -525,8 +486,7 @@ fig_asymmetry(E1$auc)
 
 ## Descriptive fits of the three-attribute models
 
-All three models describe the 35-condition three-attribute data almost equally
-well (Table C2) and make near-identical predictions (Table 2).
+All three models describe the 35-condition three-attribute data almost equally well (Table C2) and make near-identical predictions (Table 2).
 
 ```{r}
 #| label: tableC2
@@ -557,8 +517,7 @@ local({
 
 ## Two-attribute component fits
 
-Each model's delay and probability components are fit to the two-attribute tasks
-(Table C1). These parameters are the basis for the predictions that follow.
+Each model's delay and probability components are fit to the two-attribute tasks (Table C1). These parameters are the basis for the predictions that follow.
 
 ```{r}
 #| label: tableC1
@@ -569,9 +528,7 @@ two1 |> mutate(Estimate = round(Estimate, 3), R2 = round(R2, 3))
 
 ## Predicting three-attribute choice from two-attribute choice
 
-Holding each model's parameters fixed at their two-attribute values, we predict
-the three-attribute AuCs and contrast them with the observed AuCs (Table 3). The
-delta-method p-values quantify departures from the "no-change" null.
+Holding each model's parameters fixed at their two-attribute values, we predict the three-attribute AuCs and contrast them with the observed AuCs (Table 3). The delta-method p-values quantify departures from the "no-change" null.
 
 ```{r}
 #| label: table3-delay
@@ -600,9 +557,7 @@ pred1$prob |>
             p_Vanderveldt = signif(p_Vanderveldt, 2))
 ```
 
-The asymmetry is localized to **delay**: summed across conditions, observed delay
-discounting exceeds the averaged model prediction far more than does probability
-discounting.
+The asymmetry is localized to **delay**: summed across conditions, observed delay discounting exceeds the averaged model prediction far more than does probability discounting.
 
 ```{r}
 #| label: summary1
@@ -623,8 +578,7 @@ fig_prediction_curves(E1$grp, "Vanderveldt")
 
 # Experiment 2
 
-The order was reversed: the three-attribute task was administered **first**. The
-same functions are applied to the Experiment 2 data.
+The order was reversed: the three-attribute task was administered **first**. The same functions are applied to the Experiment 2 data.
 
 ## Degree of discounting and asymmetry
 
@@ -645,9 +599,7 @@ beta_summary(E2$auc)
 fig_asymmetry(E2$auc)
 ```
 
-The asymmetry replicates even though, unlike in Experiment 1, delay discounting on
-the two-attribute task was already somewhat shallower than probability discounting.
-Discounting on the three-attribute task is essentially identical across experiments:
+The asymmetry replicates even though, unlike in Experiment 1, delay discounting on the two-attribute task was already somewhat shallower than probability discounting. Discounting on the three-attribute task is essentially identical across experiments:
 
 ```{r}
 #| label: cross-exp
@@ -711,13 +663,7 @@ tibble(
 
 # Conclusion
 
-Across both experiments — and regardless of task order — combining delay and
-probability information leaves probability discounting essentially unchanged but
-**substantially reduces delay discounting**. Three prominent, highly accurate
-descriptive models nonetheless fail to *predict* this asymmetry from two-attribute
-behavior, absorbing it after the fact through their delay parameters. The
-delay–probability asymmetry is thus a robust anomaly in multiattribute choice and
-a criterion that future models should aim to explain.
+Across both experiments — and regardless of task order — combining delay and probability information leaves probability discounting essentially unchanged but **substantially reduces delay discounting**. Three prominent, highly accurate descriptive models nonetheless fail to *predict* this asymmetry from two-attribute behavior, absorbing it after the fact through their delay parameters. The delay–probability asymmetry is thus a robust anomaly in multiattribute choice and a criterion that future models should aim to explain.
 
 # Session information
 
