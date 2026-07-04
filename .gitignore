@@ -1,0 +1,62 @@
+# =============================================================================
+# .gitignore — Delay–Probability Asymmetry
+#
+# This repository publishes ONLY the reproducible analysis (analysis.qmd) and its
+# supporting files. Everything below is deliberately kept out of version control
+# and off the public repository, but is NOT deleted from the local working copy:
+#   • the manuscript / article and private drafts
+#   • the primary data (readers obtain it from OSF: https://osf.io/6cetp/)
+#   • the literature library
+#   • software caches and generated outputs
+# =============================================================================
+
+# --- Manuscript, article, and private drafts --------------------------------
+Manuscript/
+*.docx
+*.doc
+*.pdf
+
+# --- Raw / working analysis archive -----------------------------------------
+# The optimized, published analysis lives in analysis.qmd. The dated working
+# scripts and their intermediate outputs are retained locally but not shared.
+R Code/
+R_Code/
+
+# --- Data (distributed via OSF, not via git) --------------------------------
+data/*.csv
+data/*.xlsx
+data/*.xls
+Data_Asymmetry.csv
+Grp_Mean_96.csv
+*.xlsx
+*.xls
+
+# --- Literature -------------------------------------------------------------
+Literature/
+
+# --- Generated outputs ------------------------------------------------------
+/*.html
+/*_files/
+analysis_files/
+*.knit.md
+*.utf8.md
+figures/
+Figure/
+
+# --- R / Quarto caches ------------------------------------------------------
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+.Renviron
+*_cache/
+/.quarto/
+/_freeze/
+renv/library/
+renv/staging/
+
+# --- macOS / editor cruft ---------------------------------------------------
+.DS_Store
+._*
+*~
+.Rapp.history
