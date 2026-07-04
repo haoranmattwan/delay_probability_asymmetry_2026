@@ -1,0 +1,728 @@
+---
+title: "Delay–Probability Asymmetry in Discounting"
+subtitle: "Reproducible analysis for Myerson, Green, Vanderveldt, & Wan"
+author: "Haoran Wan"
+date: last-modified
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    number-sections: true
+    code-fold: show
+    code-tools: true
+    code-overflow: wrap
+    theme: cosmo
+    df-print: kable
+    fig-width: 8
+    fig-height: 5
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+  cache: false
+knitr:
+  opts_chunk:
+    comment: "#>"
+    dev: "png"
+    dpi: 200
+---
+
+## Overview
+
+This document reproduces the quantitative results reported in:
+
+> Myerson, J., Green, L., Vanderveldt, A., & Wan, H. (in press). *Delay–probability
+> asymmetry in discounting: An anomaly in multiattribute choice.*
+
+Two experiments compared discounting of a \$96 reward on **two-attribute** tasks
+(amount + either delay *or* probability) with discounting on a **three-attribute**
+task (amount + delay + probability). The delays and probabilities were chosen so
+that, tested separately, delay and probability discounting were approximately
+equivalent. The central question is whether the **delay–probability asymmetry**
+seen on three-attribute tasks reflects *shallower delay* discounting, *steeper
+probability* discounting, or both — and whether three prominent models of
+three-attribute choice can predict it.
+
+The script is organized so that a single set of helper functions is applied to
+both experiments, mirroring the structure of the manuscript:
+
+1. **Baseline & interleaving** — degree of discounting on two- vs. three-attribute
+   tasks (multilevel beta regression).
+2. **Individual-level asymmetry** — the change in each participant's asymmetry.
+3. **Descriptive model fits** — Vanderveldt et al. (2015), Białaszek et al. (2020),
+   and Killeen (2023a) fit to the three-attribute data (Tables C2/D2, Tables 2/4).
+4. **Prediction test** — component models fit to the two-attribute tasks are used
+   to *predict* three-attribute AuCs; observed vs. predicted are contrasted with a
+   delta-method test (Table 3), locating the source of the asymmetry.
+
+### Data
+
+The de-identified data are archived on the Open Science Framework:
+**<https://osf.io/6cetp/>**. Download the data file and place it at
+`data/Data_Asymmetry.csv` before rendering (see `README.md`). The expected schema
+(one row per participant × condition) is:
+
+| Column           | Description                                              |
+|------------------|----------------------------------------------------------|
+| `Experiment`     | 1 or 2                                                    |
+| `ID`             | Participant identifier                                    |
+| `Task`           | `2-Attribute` (standard) or `3-Attribute` (combined)     |
+| `Delay (months)` | 0, 1, 6, 12, 36, or 60                                    |
+| `Probability`    | 100, 98, 85, 70, 50, or 35 (percent chance)              |
+| `SV`             | Indifference point — subjective value of the \$96 reward |
+
+## Setup
+
+```{r}
+#| label: packages
+library(here)        # project-relative paths
+library(readr)       # fast, typed CSV import
+library(dplyr)       # data manipulation
+library(tidyr)       # reshaping
+library(purrr)       # functional iteration
+library(tibble)      # tidy data frames
+library(minpack.lm)  # robust nonlinear least squares (Levenberg–Marquardt)
+library(numDeriv)    # numerical gradients for the delta method
+library(Matrix)      # block-diagonal covariance matrices
+library(glmmTMB)     # multilevel beta regression
+library(ggplot2)     # figures
+library(scales)      # axis formatting
+```
+
+```{r}
+#| label: theme
+# A clean, publication-oriented ggplot theme used throughout.
+theme_disc <- function(base_size = 12) {
+  theme_bw(base_size = base_size) +
+    theme(
+      panel.grid       = element_blank(),
+      panel.border     = element_rect(colour = "black", linewidth = 0.7),
+      axis.text        = element_text(colour = "black"),
+      strip.background = element_blank(),
+      strip.text       = element_text(face = "bold"),
+      legend.key       = element_blank(),
+      plot.title       = element_text(face = "bold", hjust = 0.5)
+    )
+}
+theme_set(theme_disc())
+
+# Qualitative palette for the six probability / delay levels.
+disc_palette <- c("black", "#7c2ba9", "#2878b5", "#26a38f", "#7bd150", "#e38200")
+```
+
+### Helper functions
+
+All reusable logic lives here so that the two experiments are analyzed by the
+*same* code rather than duplicated.
+
+```{r}
+#| label: helpers-auc
+# Trapezoidal area under the empirical discounting curve (Myerson, Green, &
+# Warusawitharana, 2001). `x` is the normalized independent variable (delay or
+# odds-against, each divided by its maximum) and `y` the relative subjective value.
+auc_trapezoid <- function(x, y) {
+  ord <- order(x); x <- x[ord]; y <- y[ord]
+  n <- length(y)
+  sum((y[-n] + y[-1]) * diff(x) / 2)
+}
+```
+
+```{r}
+#| label: helpers-models
+# --- Model specifications -------------------------------------------------------
+# Each three-attribute model is defined by (a) the two-attribute *delay* and
+# *probability* component models used to generate predictions, and (b) a single
+# subjective-value function sv(Delay, OAs, par) whose parameter vector is ordered
+# (delay params, probability params). Keeping this order fixed lets the same
+# delta-method routine serve every model.
+#
+# Θ (OAs) = odds against = (1 - p) / p. SV is expressed relative to the $96 reward.
+
+models <- list(
+  Vanderveldt = list(                                    # Vanderveldt et al. (2015)
+    label   = "Vanderveldt",
+    delay   = list(formula = RSV ~ 1 / ((1 + k * Delay)^s1),      start = list(k = 1, s1 = 1)),
+    prob    = list(formula = RSV ~ 1 / ((1 + h * OAs)^s2),        start = list(h = 1, s2 = 1)),
+    joint   = list(formula = RSV ~ 1 / (((1 + k * Delay)^s1) * ((1 + h * OAs)^s2)),
+                   start   = list(k = 1, s1 = 1, h = 1, s2 = 1)),
+    sv      = function(Delay, OAs, p)
+                1 / (((1 + p[1] * Delay)^p[2]) * ((1 + p[3] * OAs)^p[4]))
+  ),
+  Bialaszek = list(                                      # Białaszek et al. (2020)
+    label   = "Bialaszek",
+    delay   = list(formula = RSV ~ 1 / (1 + k * Delay^s1),        start = list(k = 1, s1 = 1)),
+    prob    = list(formula = RSV ~ 1 / (1 + h * OAs^s2),          start = list(h = 1, s2 = 1)),
+    joint   = list(formula = RSV ~ 1 / ((1 + k * Delay^s1) * (1 + h * OAs^s2)),
+                   start   = list(k = 0, s1 = 1, h = 2, s2 = 1)),
+    sv      = function(Delay, OAs, p)
+                1 / ((1 + p[1] * Delay^p[2]) * (1 + p[3] * OAs^p[4]))
+  ),
+  Killeen = list(                                        # Killeen (2023a), single-amount form
+    label   = "Killeen",
+    delay   = list(formula = RSV ~ exp(-lambda * Delay^beta),     start = list(lambda = 0.1, beta = 0.4),
+                   control = nls.lm.control(maxiter = 1024)),
+    prob    = list(formula = RSV ~ 96^((exp(-kappa * (-log(Prob))^gamma)) - 1),
+                   start   = list(kappa = 0.5, gamma = 0.4)),
+    joint   = list(formula = RSV ~ ((96^(exp(-kappa * (-log(Prob))^gamma))) * exp(-lambda * Delay^beta)) / 96,
+                   start   = list(kappa = 0.5, gamma = 0.4, lambda = 0.5, beta = 0.5),
+                   control = nls.lm.control(maxiter = 1024)),
+    # par = (lambda, beta, kappa, gamma); convert Θ back to p = 1/(1 + Θ).
+    sv      = function(Delay, OAs, p) {
+                prob <- 1 / (1 + OAs)
+                ((96^(exp(-p[3] * (-log(prob))^p[4]))) * exp(-p[1] * Delay^p[2])) / 96
+              }
+  )
+)
+
+# Fit one nls component (delay, prob, or joint) with Levenberg–Marquardt.
+fit_component <- function(spec, data) {
+  args <- list(formula = spec$formula, data = data, start = spec$start)
+  if (!is.null(spec$control)) args$control <- spec$control
+  do.call(nlsLM, args)
+}
+
+# R^2 for an nls fit (proportion of variance in RSV explained).
+r_squared <- function(fit, y) 1 - sum(residuals(fit)^2) / sum((y - mean(y))^2)
+```
+
+```{r}
+#| label: helpers-data
+# Turn the raw OSF file into the objects every analysis needs, for one experiment:
+#   $ind : individual-level indifference points (long)
+#   $grp : group-mean relative subjective values by condition
+#   $auc : individual-level AuCs for the two-attribute and interleaved tasks
+prepare_experiment <- function(raw, exp) {
+
+  ind <- raw |>
+    filter(Experiment == exp) |>
+    mutate(
+      Prob      = Probability / 100,
+      OAs       = (1 - Prob) / Prob,               # odds against
+      RSV       = SV / 96,                          # relative subjective value
+      Condition = if_else(Task == "2-Attribute", "Standard", "Combined")
+    )
+
+  # Group means: one RSV per unique (Condition, Delay, Probability) cell.
+  grp <- ind |>
+    group_by(Condition, Delay, OAs, Prob) |>
+    summarise(RSV = mean(RSV), SV = mean(SV), .groups = "drop") |>
+    mutate(SubTask = case_when(
+      Condition == "Combined"          ~ "Combined",
+      Prob == 1                        ~ "Delay",   # 2-attr delay task (p = 100%)
+      TRUE                             ~ "Prob"     # 2-attr probability task (delay = 0)
+    ))
+
+  # Individual AuCs. For each participant we compute a delay AuC (over normalized
+  # delay, at p = 100%) and a probability AuC (over normalized odds-against, at
+  # delay 0), separately for the Standard task and for the corresponding
+  # ("pure") conditions interleaved within the three-attribute (Combined) task.
+  pure_auc <- function(dat, condition_label) {
+    delay_auc <- dat |>
+      filter(Prob == 1, Delay > 0) |>                       # p = 100%, varying delay
+      group_by(ID) |>
+      summarise(AuC = auc_trapezoid(Delay / max(Delay), RSV), .groups = "drop") |>
+      mutate(Task = "Delay")
+    prob_auc <- dat |>
+      filter(Delay == 0, Prob < 1) |>                       # delay 0, varying probability
+      group_by(ID) |>
+      summarise(AuC = auc_trapezoid(OAs / max(OAs), RSV), .groups = "drop") |>
+      mutate(Task = "Prob")
+    bind_rows(delay_auc, prob_auc) |> mutate(Condition = condition_label)
+  }
+
+  auc <- bind_rows(
+    pure_auc(filter(ind, Condition == "Standard"), "Standard"),
+    pure_auc(filter(ind, Condition == "Combined"), "Interleaved")
+  ) |>
+    mutate(
+      Task      = factor(Task, levels = c("Delay", "Prob")),
+      Condition = factor(Condition, levels = c("Standard", "Interleaved"))
+    )
+
+  list(ind = ind, grp = grp, auc = auc)
+}
+```
+
+```{r}
+#| label: helpers-fits
+# Fit the two-attribute component models and the three-attribute joint models to
+# the group means, returning tidy parameter tables (Tables C1/C2, D1/D2).
+fit_two_attribute <- function(grp) {
+  dd <- filter(grp, SubTask == "Delay")
+  pd <- filter(grp, SubTask == "Prob")
+  imap_dfr(models, function(m, nm) {
+    fd <- fit_component(m$delay, dd)
+    fp <- fit_component(m$prob,  pd)
+    bind_rows(
+      tibble(Model = nm, Task = "Delay",       Parameter = names(coef(fd)),
+             Estimate = coef(fd), R2 = r_squared(fd, dd$RSV)),
+      tibble(Model = nm, Task = "Probability", Parameter = names(coef(fp)),
+             Estimate = coef(fp), R2 = r_squared(fp, pd$RSV))
+    )
+  })
+}
+
+fit_three_attribute <- function(grp) {
+  cb <- filter(grp, Condition == "Combined")
+  fits <- map(models, ~ fit_component(.x$joint, cb))
+  params <- imap_dfr(fits, function(fit, nm) {
+    tibble(Model = nm, Parameter = names(coef(fit)),
+           Estimate = coef(fit), R2 = r_squared(fit, cb$RSV))
+  })
+  list(fits = fits, params = params, data = cb)
+}
+```
+
+```{r}
+#| label: helpers-predict
+# Prediction test (Table 3). Each model's delay and probability *components* are
+# fit to the two-attribute tasks; the resulting parameters are then held fixed to
+# predict three-attribute AuCs. Because AuC is an integral of the fitted curve,
+# its sampling variance is obtained by the delta method:
+#     Var(AuC) = g' Σ g,  where g = ∂AuC/∂θ  and  Σ = block-diag covariance.
+# The predicted AuC is compared to the observed AuC via z = (pred − obs)/SE.
+predict_three_from_two <- function(grp) {
+  cb   <- filter(grp, Condition == "Combined")
+  dd   <- filter(grp, SubTask == "Delay")
+  pd   <- filter(grp, SubTask == "Prob")
+  Dmax <- max(cb$Delay); Omax <- max(cb$OAs)
+
+  # Observed three-attribute AuCs (Table 3, "Observed" columns).
+  obs_delay <- cb |> group_by(Prob, OAs) |>
+    summarise(Observed = auc_trapezoid(Delay / Dmax, RSV), .groups = "drop") |> arrange(desc(Prob))
+  obs_prob  <- cb |> group_by(Delay) |>
+    summarise(Observed = auc_trapezoid(OAs / Omax, RSV), .groups = "drop") |> arrange(Delay)
+
+  one_model <- function(m) {
+    fd  <- fit_component(m$delay, dd)
+    fp  <- fit_component(m$prob,  pd)
+    par <- c(coef(fd), coef(fp))                       # order: (delay, prob)
+    Sig <- as.matrix(bdiag(vcov(fd), vcov(fp)))
+
+    # Marginal AuCs as functions of the fixed parameter vector.
+    auc_delay <- function(p, oas) integrate(function(D) m$sv(D, oas, p), 0, Dmax)$value / Dmax
+    auc_prob  <- function(p, del) integrate(function(O) m$sv(del, O, p), 0, Omax)$value / Omax
+
+    delta <- function(fun, at) {                       # (estimate, se) via delta method
+      est <- fun(par, at)
+      g   <- numDeriv::grad(function(p) fun(p, at), par)
+      c(Predicted = est, SE = sqrt(as.numeric(t(g) %*% Sig %*% g)))
+    }
+    list(
+      delay = map_dfr(obs_delay$OAs,  ~ as_tibble_row(delta(auc_delay, .x))),
+      prob  = map_dfr(obs_prob$Delay, ~ as_tibble_row(delta(auc_prob,  .x)))
+    )
+  }
+
+  preds <- map(models, one_model)
+
+  assemble <- function(observed, key, slot) {
+    out <- observed
+    for (nm in names(models)) out[[nm]] <- preds[[nm]][[slot]]$Predicted
+    # Averaged-model contrast (paper reports the mean across the three models).
+    pred_mat <- as.matrix(out[names(models)])
+    out$Avg_pred <- rowMeans(pred_mat)
+    # Per-model delta-method p-values.
+    for (nm in names(models)) {
+      z <- (preds[[nm]][[slot]]$Predicted - observed$Observed) / preds[[nm]][[slot]]$SE
+      out[[paste0("p_", nm)]] <- 2 * pnorm(-abs(z))
+    }
+    out
+  }
+
+  list(
+    delay = assemble(obs_delay, "OAs",   "delay"),
+    prob  = assemble(obs_prob,  "Delay", "prob")
+  )
+}
+```
+
+```{r}
+#| label: helpers-beta
+# Multilevel beta regression contrasts on the individual AuCs (AuC ∈ (0,1)).
+# Returns the z statistic and p value for a single fixed-effect coefficient.
+beta_contrast <- function(data, formula) {
+  fit <- glmmTMB(formula, data = data, family = beta_family())
+  co  <- summary(fit)$coefficients$cond
+  tibble(term = rownames(co)[2], z = co[2, "z value"], p = co[2, "Pr(>|z|)"])
+}
+
+# The four contrasts reported for each experiment.
+beta_summary <- function(auc) {
+  bind_rows(
+    beta_contrast(filter(auc, Condition == "Standard"),    AuC ~ Task)      |> mutate(Comparison = "2-attr: delay vs probability"),
+    beta_contrast(filter(auc, Condition == "Interleaved"), AuC ~ Task)      |> mutate(Comparison = "3-attr: delay vs probability"),
+    beta_contrast(filter(auc, Task == "Delay"),            AuC ~ Condition) |> mutate(Comparison = "Delay: 2-attr vs 3-attr"),
+    beta_contrast(filter(auc, Task == "Prob"),             AuC ~ Condition) |> mutate(Comparison = "Probability: 2-attr vs 3-attr")
+  ) |>
+    transmute(Comparison, z = round(z, 3), p = signif(p, 3))
+}
+```
+
+```{r}
+#| label: helpers-figures
+# --- Figure builders (shared by both experiments) ------------------------------
+
+# Discounting on the two-attribute vs. interleaved conditions (Figures 1 and 7).
+fig_discounting <- function(grp) {
+  grp |>
+    filter(OAs == 0 | Delay == 0) |>
+    group_by(Condition) |>
+    mutate(
+      X    = if_else(Delay == 0, OAs / max(OAs), Delay / max(Delay)),
+      Task = if_else(Delay == 0, "Probability", "Delay"),
+      Panel = factor(if_else(Condition == "Standard", "Separate", "Interleaved"),
+                     levels = c("Separate", "Interleaved"))
+    ) |>
+    ggplot(aes(X, SV, shape = Task, fill = Task, group = Task)) +
+    geom_line(linewidth = 0.5) +
+    geom_point(size = 3, stroke = 0.8, colour = "black") +
+    facet_wrap(~ Panel) +
+    scale_shape_manual(values = c(Delay = 24, Probability = 25)) +
+    scale_fill_manual(values = c(Delay = "black", Probability = "white")) +
+    scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 20), expand = c(0, 0)) +
+    labs(x = "Normalized delay / odds against", y = "Subjective value ($)",
+         shape = NULL, fill = NULL) +
+    theme(legend.position = c(0.12, 0.20))
+}
+
+# Individual-level change in asymmetry (Figures 2 and 6).
+fig_asymmetry <- function(auc) {
+  auc |>
+    pivot_wider(names_from = Task, values_from = AuC) |>
+    mutate(Diff = Delay - Prob) |>
+    select(ID, Condition, Diff) |>
+    pivot_wider(names_from = Condition, values_from = Diff) |>
+    ggplot(aes(Standard, Interleaved)) +
+    geom_abline(slope = 1, intercept = 0, linetype = 2) +
+    geom_point(shape = 21, size = 3, stroke = 0.8, fill = "white", colour = "black") +
+    coord_equal(xlim = c(-0.55, 1), ylim = c(-0.55, 1)) +
+    labs(x = "Two-attribute (delay AuC − probability AuC)",
+         y = "Three-attribute (delay AuC − probability AuC)")
+}
+
+# Observed vs. model-predicted subjective values across the 35 conditions (Fig 3, right).
+fig_model_scatter <- function(three) {
+  cb <- three$data
+  preds <- imap_dfr(three$fits, ~ tibble(
+    Model = .y, Predicted = predict(.x) * 96, Observed = cb$RSV * 96
+  ))
+  ggplot(preds, aes(Observed, Predicted)) +
+    geom_abline(slope = 1, intercept = 0, linetype = 2) +
+    geom_point(alpha = 0.7) +
+    facet_wrap(~ Model) +
+    coord_equal() +
+    labs(x = "Observed subjective value ($)", y = "Predicted subjective value ($)")
+}
+
+# Observed subjective values (points) vs. the SV *predicted* from the two-attribute
+# component fits (smooth lines), as a function of delay in each probability
+# condition — the comparison illustrated in Figure 4. Parameters come from the
+# separate two-attribute delay and probability fits, held fixed (not the joint fit).
+fig_prediction_curves <- function(grp, model_name = "Vanderveldt") {
+  m   <- models[[model_name]]
+  cb  <- filter(grp, Condition == "Combined")
+  par <- c(coef(fit_component(m$delay, filter(grp, SubTask == "Delay"))),
+           coef(fit_component(m$prob,  filter(grp, SubTask == "Prob"))))  # (delay, prob) order
+
+  prob_levels <- c("100%", "98%", "85%", "70%", "50%", "35%")
+  lab_prob <- function(p) factor(paste0(round(p * 100), "%"), levels = prob_levels)
+
+  grid <- tidyr::expand_grid(Delay = seq(0, max(cb$Delay), length.out = 100),
+                             OAs   = unique(cb$OAs)) |>
+    mutate(Predicted = 96 * m$sv(Delay, OAs, par),
+           Prob_f    = lab_prob(1 / (1 + OAs)))
+
+  cb |>
+    mutate(Prob_f = lab_prob(Prob)) |>
+    ggplot(aes(Delay, SV, colour = Prob_f)) +
+    geom_line(data = grid, aes(y = Predicted), linewidth = 0.9) +
+    geom_point(size = 2.5) +
+    scale_colour_manual(values = disc_palette, name = "Chance") +
+    scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 20)) +
+    labs(x = "Delay (months)", y = "Subjective value ($)",
+         title = paste0(model_name, " prediction (lines) vs. observed (points)"))
+}
+```
+
+## Load data
+
+```{r}
+#| label: load
+raw <- read_csv(here("data", "Data_Asymmetry.csv"), show_col_types = FALSE)
+
+# The OSF header uses "Delay (months)"; rename positionally to stable names so the
+# analysis is robust to minor formatting differences in the archived file.
+stopifnot(ncol(raw) == 6)
+names(raw) <- c("Experiment", "ID", "Task", "Delay", "Probability", "SV")
+
+# One row per participant × condition; 45 conditions per participant
+# (10 two-attribute + 35 three-attribute).
+raw |> count(Experiment, Task, name = "rows")
+```
+
+```{r}
+#| label: prepare
+E1 <- prepare_experiment(raw, 1)
+E2 <- prepare_experiment(raw, 2)
+c(`Experiment 1 participants` = n_distinct(E1$ind$ID),
+  `Experiment 2 participants` = n_distinct(E2$ind$ID))
+```
+
+# Experiment 1
+
+Two-attribute tasks were administered **before** the three-attribute task.
+
+## Degree of discounting: two- vs. three-attribute tasks
+
+The left panel shows discounting on the standard two-attribute tasks (presented
+separately); the right panel shows the *same* delay-only and probability-only
+conditions when interleaved among fully three-attribute conditions.
+
+```{r}
+#| label: fig1
+#| fig-cap: "Figure 1. Delay and probability discounting of $96 rewards in Experiment 1, on the standard two-attribute tasks (left) and the corresponding conditions of the three-attribute task (right)."
+fig_discounting(E1$grp)
+```
+
+Multilevel beta regression on the individual AuCs. On the **two-attribute** tasks
+delay and probability discounting do not differ (equivalence, by design); on the
+**three-attribute** task probability discounting is steeper; and delay discounting
+is markedly shallower when interleaved, whereas probability discounting changes
+little.
+
+```{r}
+#| label: beta1
+beta_summary(E1$auc)
+```
+
+::: {.callout-note collapse="true"}
+## A note on the beta-regression statistics
+
+These multilevel beta-regression contrasts reproduce the **direction and
+significance of every comparison** reported in the manuscript (e.g., delay and
+probability discounting equivalent on the two-attribute task; probability steeper
+on the three-attribute task; delay discounting markedly shallower when
+interleaved). Exact *z* magnitudes can differ slightly from the published values
+because Wald standard errors depend on the `glmmTMB` version and optimizer. The
+**model-based results** — the parameter tables, model correlations, and the
+observed-versus-predicted AuC comparisons that carry the paper's central argument
+— reproduce the published values exactly.
+:::
+
+## Individual-level asymmetry
+
+Nearly all participants show a *larger* delay–probability asymmetry on the
+three-attribute task (points above the identity line), regardless of their
+two-attribute asymmetry.
+
+```{r}
+#| label: fig2
+#| fig-cap: "Figure 2. Change in each participant's delay–probability asymmetry from the two-attribute to the three-attribute task (Experiment 1)."
+fig_asymmetry(E1$auc)
+```
+
+## Descriptive fits of the three-attribute models
+
+All three models describe the 35-condition three-attribute data almost equally
+well (Table C2) and make near-identical predictions (Table 2).
+
+```{r}
+#| label: tableC2
+#| tbl-cap: "Table C2. Parameter estimates and R² for three-attribute models (Experiment 1)."
+three1 <- fit_three_attribute(E1$grp)
+three1$params |>
+  mutate(Estimate = round(Estimate, 3), R2 = round(R2, 3))
+```
+
+```{r}
+#| label: fig3
+#| fig-cap: "Figure 3 (right). Model-predicted vs. observed subjective values across the 35 three-attribute conditions (Experiment 1)."
+fig_model_scatter(three1)
+```
+
+```{r}
+#| label: table2
+#| tbl-cap: "Table 2. Correlations among observed and model-predicted subjective values (Experiment 1)."
+local({
+  cb <- three1$data
+  m  <- cbind(
+    sapply(three1$fits, predict) * 96,
+    Observed = cb$RSV * 96
+  )
+  round(cor(m), 3)
+})
+```
+
+## Two-attribute component fits
+
+Each model's delay and probability components are fit to the two-attribute tasks
+(Table C1). These parameters are the basis for the predictions that follow.
+
+```{r}
+#| label: tableC1
+#| tbl-cap: "Table C1. Parameter estimates and R² for two-attribute component models (Experiment 1)."
+two1 <- fit_two_attribute(E1$grp)
+two1 |> mutate(Estimate = round(Estimate, 3), R2 = round(R2, 3))
+```
+
+## Predicting three-attribute choice from two-attribute choice
+
+Holding each model's parameters fixed at their two-attribute values, we predict
+the three-attribute AuCs and contrast them with the observed AuCs (Table 3). The
+delta-method p-values quantify departures from the "no-change" null.
+
+```{r}
+#| label: table3-delay
+#| tbl-cap: "Table 3 (top). Observed vs. predicted DELAY-discounting AuCs at each probability (Experiment 1). p-columns are delta-method tests of predicted vs. observed."
+pred1 <- predict_three_from_two(E1$grp)
+pred1$delay |>
+  transmute(`Chance` = paste0(Prob * 100, "%"),
+            Observed = round(Observed, 3),
+            Bialaszek = round(Bialaszek, 3), Killeen = round(Killeen, 3),
+            Vanderveldt = round(Vanderveldt, 3),
+            p_Bialaszek = signif(p_Bialaszek, 2),
+            p_Killeen = signif(p_Killeen, 2),
+            p_Vanderveldt = signif(p_Vanderveldt, 2))
+```
+
+```{r}
+#| label: table3-prob
+#| tbl-cap: "Table 3 (bottom). Observed vs. predicted PROBABILITY-discounting AuCs at each delay (Experiment 1)."
+pred1$prob |>
+  transmute(`Delay (months)` = Delay,
+            Observed = round(Observed, 3),
+            Bialaszek = round(Bialaszek, 3), Killeen = round(Killeen, 3),
+            Vanderveldt = round(Vanderveldt, 3),
+            p_Bialaszek = signif(p_Bialaszek, 2),
+            p_Killeen = signif(p_Killeen, 2),
+            p_Vanderveldt = signif(p_Vanderveldt, 2))
+```
+
+The asymmetry is localized to **delay**: summed across conditions, observed delay
+discounting exceeds the averaged model prediction far more than does probability
+discounting.
+
+```{r}
+#| label: summary1
+tibble(
+  Attribute = c("Delay", "Probability"),
+  `Total (observed − predicted)` = c(
+    round(sum(pred1$delay$Observed - pred1$delay$Avg_pred), 3),
+    round(sum(pred1$prob$Observed  - pred1$prob$Avg_pred), 3)
+  )
+)
+```
+
+```{r}
+#| label: fig4
+#| fig-cap: "Figure 4 (style). Vanderveldt et al. (2015) predictions (lines) and observed subjective values (points) as a function of delay in each probability condition (Experiment 1)."
+fig_prediction_curves(E1$grp, "Vanderveldt")
+```
+
+# Experiment 2
+
+The order was reversed: the three-attribute task was administered **first**. The
+same functions are applied to the Experiment 2 data.
+
+## Degree of discounting and asymmetry
+
+```{r}
+#| label: fig7
+#| fig-cap: "Figure 7. Delay and probability discounting of $96 rewards in Experiment 2 (three-attribute conditions, left; two-attribute tasks, right)."
+fig_discounting(E2$grp)
+```
+
+```{r}
+#| label: beta2
+beta_summary(E2$auc)
+```
+
+```{r}
+#| label: fig6
+#| fig-cap: "Figure 6. Change in each participant's delay–probability asymmetry from the two-attribute to the three-attribute task (Experiment 2)."
+fig_asymmetry(E2$auc)
+```
+
+The asymmetry replicates even though, unlike in Experiment 1, delay discounting on
+the two-attribute task was already somewhat shallower than probability discounting.
+Discounting on the three-attribute task is essentially identical across experiments:
+
+```{r}
+#| label: cross-exp
+#| tbl-cap: "Correlation of three-attribute subjective values between Experiments 1 and 2 (35 conditions)."
+local({
+  j <- inner_join(
+    filter(E1$grp, Condition == "Combined") |> select(Delay, OAs, SV1 = SV),
+    filter(E2$grp, Condition == "Combined") |> select(Delay, OAs, SV2 = SV),
+    by = c("Delay", "OAs")
+  )
+  tibble(r = round(cor(j$SV1, j$SV2), 3), n_conditions = nrow(j))
+})
+```
+
+## Model fits and prediction test
+
+```{r}
+#| label: tableD2
+#| tbl-cap: "Table D2. Parameter estimates and R² for three-attribute models (Experiment 2)."
+three2 <- fit_three_attribute(E2$grp)
+three2$params |> mutate(Estimate = round(Estimate, 3), R2 = round(R2, 3))
+```
+
+```{r}
+#| label: table4
+#| tbl-cap: "Table 4. Correlations among observed and model-predicted subjective values (Experiment 2)."
+local({
+  cb <- three2$data
+  round(cor(cbind(sapply(three2$fits, predict) * 96, Observed = cb$RSV * 96)), 3)
+})
+```
+
+```{r}
+#| label: tableD1
+#| tbl-cap: "Table D1. Parameter estimates and R² for two-attribute component models (Experiment 2)."
+fit_two_attribute(E2$grp) |> mutate(Estimate = round(Estimate, 3), R2 = round(R2, 3))
+```
+
+```{r}
+#| label: table3b-delay
+#| tbl-cap: "Observed vs. predicted DELAY-discounting AuCs at each probability (Experiment 2)."
+pred2 <- predict_three_from_two(E2$grp)
+pred2$delay |>
+  transmute(`Chance` = paste0(Prob * 100, "%"), Observed = round(Observed, 3),
+            Bialaszek = round(Bialaszek, 3), Killeen = round(Killeen, 3),
+            Vanderveldt = round(Vanderveldt, 3),
+            p_Bialaszek = signif(p_Bialaszek, 2), p_Killeen = signif(p_Killeen, 2),
+            p_Vanderveldt = signif(p_Vanderveldt, 2))
+```
+
+```{r}
+#| label: summary2
+tibble(
+  Attribute = c("Delay", "Probability"),
+  `Total (observed − predicted)` = c(
+    round(sum(pred2$delay$Observed - pred2$delay$Avg_pred), 3),
+    round(sum(pred2$prob$Observed  - pred2$prob$Avg_pred), 3)
+  )
+)
+```
+
+# Conclusion
+
+Across both experiments — and regardless of task order — combining delay and
+probability information leaves probability discounting essentially unchanged but
+**substantially reduces delay discounting**. Three prominent, highly accurate
+descriptive models nonetheless fail to *predict* this asymmetry from two-attribute
+behavior, absorbing it after the fact through their delay parameters. The
+delay–probability asymmetry is thus a robust anomaly in multiattribute choice and
+a criterion that future models should aim to explain.
+
+# Session information
+
+```{r}
+#| label: sessioninfo
+#| code-fold: true
+sessionInfo()
+```

@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: "If you use this analysis code, please cite the associated article and the archived data."
+title: "Delay–Probability Asymmetry in Discounting: Reproducible Analysis"
+abstract: >-
+  Reproducible R/Quarto analysis accompanying Myerson, Green, Vanderveldt, and
+  Wan, "Delay–probability asymmetry in discounting: An anomaly in multiattribute
+  choice." The code reproduces the parameter estimates, model correlations, and
+  observed-versus-predicted area-under-the-curve comparisons reported in the
+  article from the de-identified data archived on the Open Science Framework.
+type: software
+authors:
+  - family-names: Wan
+    given-names: Haoran
+    email: haoran.matt.wan@outlook.com
+    affiliation: "Duke Kunshan University"
+license: MIT
+repository-code: "https://github.com/haoranwan/delay-probability-asymmetry"
+keywords:
+  - delay discounting
+  - probability discounting
+  - multiattribute choice
+  - decision making
+  - reproducibility
+preferred-citation:
+  type: article
+  title: "Delay–probability asymmetry in discounting: An anomaly in multiattribute choice"
+  authors:
+    - family-names: Myerson
+      given-names: Joel
+    - family-names: Green
+      given-names: Leonard
+    - family-names: Vanderveldt
+      given-names: Ariana
+    - family-names: Wan
+      given-names: Haoran
+  year: 2026
+  notes: "In press."
